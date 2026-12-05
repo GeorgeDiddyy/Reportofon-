@@ -89,7 +89,7 @@ public class MusicService extends Service {
                 .build());
             mediaSession.setPlaybackState(new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_STOP)
-                .setState(activePlay ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, elapsedMs, activePlay ? 1.0f : 0.0f)
+                .setState(PlaybackState.STATE_PLAYING, elapsedMs, activePlay ? 1.0f : 0.0f)
                 .build());
         }
 
@@ -265,4 +265,4 @@ public class MusicService extends Service {
         if (isRecording && recorder != null) { try { recorder.stop(); recorder.release(); } catch (Exception ignored) {} }
         super.onDestroy();
     }
-                }
+}
