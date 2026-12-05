@@ -91,19 +91,11 @@
         <h3>3. Înregistrări salvate (Play / Pauză / Stop)</h3>
         <div id="filesList">Se încarcă...</div>
     </div>
-    <p class="note">Salvate și în <b>Music / MusicRec</b>. Pe ecranul blocat apare ca player <b>Mix Ambiental</b>.</p>
+    <p class="note">Apasă pe Volum pentru Start / Pauză. Pe ecranul blocat apare ca player <b>Mix Ambiental</b>.</p>
 </div>
 <script>
-    let isRec = false, isPaused = false, elapsedMs = 0, lastTickMs = 0, tickId = null, limitMin = 5, lastActionDebounce = 0;
+    let isRec = false, isPaused = false, limitMin = 5;
     let trimState = { sMin: 0, sSec: 0, eMin: 1, eSec: 0 };
-
-    window.onMediaAction = function(act) {
-        const now = Date.now();
-        if (now - lastActionDebounce < 600) return;
-        lastActionDebounce = now;
-        if (act === 'play_pause') handlePlayPause();
-        else if (act === 'stop') handleStop();
-    };
 
     function adjTrim(key, delta) {
         if (key.endsWith('Min')) trimState[key] = Math.min(480, Math.max(0, trimState[key] + delta));
@@ -125,23 +117,17 @@
         else alert("Eroare la tăiere: " + res);
     }
 
-    function toggleLimitBox() { document.getElementById('limitControlsBox').style.display = (document.querySelector('input[name="durMode"]:checked').value === 'timed') ? 'block' : 'none'; }
+    function toggleLimitBox() {
+        document.getElementById('limitControlsBox').style.display = (document.querySelector('input[name="durMode"]:checked').value === 'timed') ? 'block' : 'none';
+        syncLimitsToService();
+    }
     function changeLimitMin(d) { limitMin = Math.min(480, Math.max(1, limitMin + d)); document.getElementById('limitMinutes').value = limitMin; saveCfg(); }
     function manualLimitMin(v) { let n = parseInt(v, 10); limitMin = isNaN(n) ? 5 : Math.min(480, Math.max(1, n)); document.getElementById('limitMinutes').value = limitMin; saveCfg(); }
 
-    async function startFgService() {
-        try {
-            const fg = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.ForegroundService;
-            if (fg) {
-                if (fg.requestPermissions) await fg.requestPermissions();
-                if (fg.createNotificationChannel) await fg.createNotificationChannel({ id: 'music_bg_channel', name: 'Music Background', description: 'Audio playback', importance: 1 });
-                await fg.startForegroundService({ id: 3001, title: 'Mix Ambiental', body: 'Audio activ', smallIcon: 'ic_stat_icon_config_sample', notificationChannelId: 'music_bg_channel', serviceType: 128 });
-            }
-        } catch (e) {}
+    function saveCfg() {
+        localStorage.setItem('rec_cfg_v4', JSON.stringify({ mode: document.querySelector('input[name="durMode"]:checked').value, mins: limitMin, split: document.getElementById('autoSplitCheck').checked }));
+        syncLimitsToService();
     }
-
-    async function stopFgService() { try { const fg = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.ForegroundService; if (fg) await fg.stopForegroundService(); } catch (e) {} }
-    function saveCfg() { localStorage.setItem('rec_cfg_v4', JSON.stringify({ mode: document.querySelector('input[name="durMode"]:checked').value, mins: limitMin, split: document.getElementById('autoSplitCheck').checked })); }
     function loadCfg() {
         const saved = JSON.parse(localStorage.getItem('rec_cfg_v4'));
         if (saved) {
@@ -150,46 +136,48 @@
         }
         toggleLimitBox();
     }
-    async function handlePlayPause() {
-        if (!window.AndroidRec) { alert("Rulează pe telefon (APK)."); return; }
-        if (!isRec) {
-            const res = window.AndroidRec.startRec();
-            if (res === "NO_PERM") { document.getElementById('statusBadge').textContent = "Permite microfonul și apasă START!"; return; }
-            if (res.startsWith("ERR:")) { alert(res); return; }
-            isRec = true; isPaused = false; elapsedMs = 0; lastTickMs = Date.now();
-            await startFgService(); updateRecButtonsUI();
-            if (!tickId) tickId = setInterval(updateRecTimer, 500);
-        } else {
-            const pRes = window.AndroidRec.pauseResumeRec();
-            if (pRes === "PAUSED") { elapsedMs += (Date.now() - lastTickMs); isPaused = true; updateRecButtonsUI(); }
-            else if (pRes === "RESUMED") { lastTickMs = Date.now(); isPaused = false; updateRecButtonsUI(); }
-        }
+    function syncLimitsToService() {
+        if (!window.AndroidRec || !window.AndroidRec.setLimits) return;
+        const mode = document.querySelector('input[name="durMode"]:checked').value;
+        const mins = (mode === 'timed') ? limitMin : 0;
+        const split = document.getElementById('autoSplitCheck').checked;
+        window.AndroidRec.setLimits(mins, split);
     }
 
-    async function handleStop(restartNext = false) {
-        if (!isRec) return;
-        clearInterval(tickId); tickId = null; isRec = false; isPaused = false; elapsedMs = 0;
-        const res = window.AndroidRec.stopRec(); await stopFgService();
-        document.getElementById('timer').textContent = "00:00:00"; updateRecButtonsUI();
-        document.getElementById('statusBadge').textContent = "✅ Salvat: " + res.replace("SAVED:", "");
-        document.getElementById('statusBadge').className = "status-badge";
-        refreshFiles();
-        if (restartNext) setTimeout(handlePlayPause, 400);
+    function handlePlayPause() {
+        if (!window.AndroidRec) return;
+        syncLimitsToService();
+        const res = isRec ? window.AndroidRec.pauseResumeRec() : window.AndroidRec.startRec();
+        if (res === "NO_PERM") document.getElementById('statusBadge').textContent = "Permite microfonul și apasă START!";
+        setTimeout(pollServiceState, 250);
     }
 
-    function updateRecButtonsUI() {
+    function handleStop() {
+        if (!window.AndroidRec) return;
+        window.AndroidRec.stopRec();
+        setTimeout(() => { pollServiceState(); refreshFiles(); }, 400);
+    }
+
+    function pollServiceState() {
+        if (!window.AndroidRec || !window.AndroidRec.getStatus) return;
+        const parts = window.AndroidRec.getStatus().split('|');
+        const wasRec = isRec;
+        isRec = (parts[0] === '1');
+        isPaused = (parts[1] === '1');
+        const sec = parseInt(parts[2], 10) || 0;
+        const fname = parts[3] || '';
+
         const ppBtn = document.getElementById('playPauseBtn'), badge = document.getElementById('statusBadge');
-        if (!isRec) { ppBtn.textContent = "▶ START"; ppBtn.className = "rec-btn idle"; }
-        else if (isPaused) { ppBtn.textContent = "▶ CONTINUĂ"; ppBtn.className = "rec-btn idle"; badge.textContent = "⏸ ÎN PAUZĂ"; badge.className = "status-badge"; }
-        else { ppBtn.textContent = "⏸ PAUZĂ"; ppBtn.className = "rec-btn pause"; badge.textContent = "🔴 ACTIV ÎN FUNDAL..."; badge.className = "status-badge active"; }
-    }
-
-    function updateRecTimer() {
-        if (!isRec || isPaused) return;
-        const elapsedSec = Math.floor((elapsedMs + (Date.now() - lastTickMs)) / 1000);
-        const h = Math.floor(elapsedSec / 3600), m = Math.floor((elapsedSec % 3600) / 60), s = elapsedSec % 60;
-        document.getElementById('timer').textContent = String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
-        if (document.querySelector('input[name="durMode"]:checked').value === 'timed' && elapsedSec >= limitMin * 60) handleStop(document.getElementById('autoSplitCheck').checked);
+        if (!isRec) {
+            ppBtn.textContent = "▶ START"; ppBtn.className = "rec-btn idle";
+            document.getElementById('timer').textContent = "00:00:00";
+            if (wasRec) { badge.textContent = "✅ Salvat: " + fname; badge.className = "status-badge"; refreshFiles(); }
+        } else {
+            const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+            document.getElementById('timer').textContent = String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+            if (isPaused) { ppBtn.textContent = "▶ CONTINUĂ"; ppBtn.className = "rec-btn idle"; badge.textContent = "⏸ ÎN PAUZĂ"; badge.className = "status-badge"; }
+            else { ppBtn.textContent = "⏸ PAUZĂ"; ppBtn.className = "rec-btn pause"; badge.textContent = "🔴 ACTIV ÎN FUNDAL..."; badge.className = "status-badge active"; }
+        }
     }
 
     function refreshFiles() {
@@ -208,7 +196,8 @@
     }
 
     function delRec(name) { if (confirm("Ștergi " + name + "?")) { window.AndroidRec.deleteFile(name); refreshFiles(); } }
-    loadCfg(); refreshFiles();
+    loadCfg(); syncLimitsToService(); refreshFiles();
+    setInterval(pollServiceState, 1000);
 </script>
 </body>
 </html>
