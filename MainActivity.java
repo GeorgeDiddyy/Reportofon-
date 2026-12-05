@@ -132,6 +132,78 @@ public class MainActivity extends BridgeActivity {
             }
         } catch (Exception ignored) {}
     }
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        mediaReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                if (ACT_PLAY_PAUSE.equals(i.getAction())) sendWebAction("play_pause");
+                else if (ACT_STOP.equals(i.getAction())) sendWebAction("stop");
+            }
+        };
+        IntentFilter flt = new IntentFilter(); flt.addAction(ACT_PLAY_PAUSE); flt.addAction(ACT_STOP);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(mediaReceiver, flt, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(mediaReceiver, flt);
+
+        mediaSession = new MediaSession(this, "MusicSession");
+        mediaSession.setCallback(new MediaSession.Callback() {
+            @Override public void onPlay() { sendWebAction("play_pause"); }
+            @Override public void onPause() { sendWebAction("play_pause"); }
+            @Override public void onSkipToNext() { sendWebAction("stop"); }
+            @Override public void onStop() { sendWebAction("stop"); }
+            @Override public boolean onMediaButtonEvent(Intent i) {
+                KeyEvent ke = i.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                if (ke != null && ke.getAction() == KeyEvent.ACTION_DOWN && ke.getRepeatCount() == 0) {
+                    if (ke.getKeyCode() == KeyEvent.KEYCODE_MEDIA_STOP || ke.getKeyCode() == KeyEvent.KEYCODE_MEDIA_NEXT) sendWebAction("stop");
+                    else sendWebAction("play_pause");
+                    return true;
+                }
+                return super.onMediaButtonEvent(i);
+            }
+        });
+        mediaSession.setActive(true);
+        startSilentAudioStream();
+        updateMusicPlayerCard();
+
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            this.bridge.getWebView().addJavascriptInterface(new Object() {
+                @JavascriptInterface public boolean hasMicPermission() { return ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED; }
+                @JavascriptInterface public void requestMicPermission() { ActivityCompat.requestPermissions(MainActivity.this, new String[]{Manifest.permission.RECORD_AUDIO}, 101); }
+                @JavascriptInterface public String startRec() {
+                    if (isRecording) return "ALREADY";
+                    if (!hasMicPermission()) { requestMicPermission(); return "NO_PERM"; }
+                    try {
+                        currentFileName = "Track_" + new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.getDefault()).format(new Date()) + ".m4a";
+                        recorder = new MediaRecorder();
+                        recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+                        recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+                        recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+                        recorder.setAudioEncodingBitRate(96000); recorder.setAudioSamplingRate(44100);
+                        recorder.setOutputFile(new File(getRecFolder(), currentFileName).getAbsolutePath());
+                        recorder.prepare(); recorder.start(); isRecording = true; isPaused = false;
+                        vibratePattern(1); updateMusicPlayerCard();
+                        return "OK:" + currentFileName;
+                    } catch (Exception e) { isRecording = false; return "ERR:" + e.getMessage(); }
+                }
+                @JavascriptInterface public String pauseResumeRec() {
+                    if (!isRecording || recorder == null) return "NOT_REC";
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            if (!isPaused) { recorder.pause(); isPaused = true; vibratePattern(2); updateMusicPlayerCard(); return "PAUSED"; }
+                            else { recorder.resume(); isPaused = false; vibratePattern(1); updateMusicPlayerCard(); return "RESUMED"; }
+                        }
+                        return "UNSUPPORTED";
+                    } catch (Exception e) { return "ERR:" + e.getMessage(); }
+                }
+                @JavascriptInterface public String stopRec() {
+                    if (!isRecording || recorder == null) return "NOT_REC";
+                    try {
+                        recorder.stop(); recorder.release(); recorder = null; isRecording = false; isPaused = false;
+                        vibratePattern(2); updateMusicPlayerCard();
+                        exportToPublicMusic(new File(getRecFolder(), currentFileName), currentFileName);
+                        return "SAVED:" + currentFileName;
+                    } catch (Exception e) { isRecording = false; isPaused = false; return "ERR:" + e.getMessage(); }
+                }
                 @JavascriptInterface public String trimAudio(String fileName, int startSec, int endSec) {
                     if (endSec <= startSec) return "ERR:Sfârșitul trebuie să fie după început";
                     MediaExtractor extractor = new MediaExtractor(); MediaMuxer muxer = null;
@@ -176,10 +248,7 @@ public class MainActivity extends BridgeActivity {
                 }
                 @JavascriptInterface public void playFile(String name) {
                     try {
-                        if (player != null && playingFileName.equals(name) && !player.isPlaying()) {
-                            player.start();
-                            return;
-                        }
+                        if (player != null && playingFileName.equals(name) && !player.isPlaying()) { player.start(); return; }
                         if (player != null) { player.stop(); player.release(); player = null; }
                         File f = new File(getRecFolder(), name); if (!f.exists()) return;
                         playingFileName = name;
