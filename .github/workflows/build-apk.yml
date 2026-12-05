@@ -1,0 +1,40 @@
+name: Build Reportofon APK
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - name: Prepare Web Assets
+        run: |
+          mkdir -p www
+          cp index.html www/
+      - name: Build Android APK
+        run: |
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capawesome-team/capacitor-android-foreground-service@6 --legacy-peer-deps
+          npx cap init "Reportofon" "com.audio.reportofon" --web-dir=www
+          npx cap add android
+          sed -i 's/<application/<uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.VIBRATE" \/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" \/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" \/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" \/>\n    <uses-permission android:name="android.permission.WAKE_LOCK" \/>\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/<\/application>/    <service android:name="io.capawesome.capacitorjs.plugins.foregroundservice.AndroidForegroundService" android:foregroundServiceType="microphone" \/>\n    <\/application>/' android/app/src/main/AndroidManifest.xml
+          cp MainActivity.java android/app/src/main/java/com/audio/reportofon/MainActivity.java
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reportofon-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
