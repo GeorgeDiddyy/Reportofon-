@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Reportofon Fundal</title>
+    <title>Music</title>
     <style>
         :root { --bg: #121212; --card: #1e1e1e; --text: #ffffff; --rec: #ff3b30; --accent: #00e676; --warn: #ffb74d; }
         body { font-family: -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
@@ -31,18 +31,18 @@
         .t-val { min-width: 34px; text-align: center; font-weight: bold; font-size: 1rem; }
         .select-file { width: 100%; padding: 10px; background: #121212; color: white; border: 1px solid #555; border-radius: 8px; margin-bottom: 10px; font-size: 0.9rem; }
         .trim-btn { width: 100%; padding: 12px; background: #2b4a3a; color: var(--accent); border: 1px solid var(--accent); border-radius: 8px; font-weight: bold; font-size: 1rem; cursor: pointer; margin-top: 6px; }
-        .small-btn { background: #333; color: white; border: none; padding: 8px 12px; border-radius: 6px; font-weight: bold; cursor: pointer; }
-        .file-item { display: flex; justify-content: space-between; align-items: center; background: #262626; padding: 10px; border-radius: 8px; margin-bottom: 8px; }
-        .file-info { font-size: 0.85rem; word-break: break-all; padding-right: 8px; }
+        .small-btn { background: #333; color: white; border: none; padding: 8px 10px; border-radius: 6px; font-weight: bold; cursor: pointer; }
+        .file-item { display: flex; flex-direction: column; background: #262626; padding: 10px; border-radius: 8px; margin-bottom: 8px; }
+        .file-info { font-size: 0.85rem; word-break: break-all; margin-bottom: 8px; }
         .file-info small { color: #888; display: block; margin-top: 2px; }
-        .file-actions { display: flex; gap: 6px; }
+        .file-actions { display: flex; gap: 6px; justify-content: flex-end; }
         .note { font-size: 0.8rem; color: #888; text-align: center; }
     </style>
 </head>
 <body>
 <div class="container">
     <div class="timer-display" id="timer">00:00:00</div>
-    <div class="status-badge" id="statusBadge">Pregătit de înregistrare</div>
+    <div class="status-badge" id="statusBadge">Pregătit</div>
     <div class="btn-grid">
         <button id="playPauseBtn" class="rec-btn idle" onclick="handlePlayPause()">▶ START</button>
         <button id="stopBtn" class="rec-btn stop" onclick="handleStop()">⏹ STOP</button>
@@ -88,10 +88,10 @@
     </div>
 
     <div class="card">
-        <div class="row"><h3 style="margin:0;">3. Înregistrări salvate</h3><button class="small-btn" onclick="stopPlayback()">⏹ Stop redare</button></div>
+        <h3>3. Înregistrări salvate (Play / Pauză / Stop)</h3>
         <div id="filesList">Se încarcă...</div>
     </div>
-    <p class="note">Pe ecranul blocat apare ca player muzical (<b>Mix Ambiental</b>) cu butoane Play, Pauză și Stop.</p>
+    <p class="note">Salvate și în <b>Music / MusicRec</b>. Pe ecranul blocat apare ca player <b>Mix Ambiental</b>.</p>
 </div>
 <script>
     let isRec = false, isPaused = false, elapsedMs = 0, lastTickMs = 0, tickId = null, limitMin = 5, lastActionDebounce = 0;
@@ -117,7 +117,7 @@
     function executeTrim() {
         if (!window.AndroidRec) return;
         const fname = document.getElementById('trimFileSelect').value;
-        if (!fname) { alert("Alege mai întâi o înregistrare din listă!"); return; }
+        if (!fname) { alert("Alege mai întâi un fișier din listă!"); return; }
         const startSec = trimState.sMin * 60 + trimState.sSec, endSec = trimState.eMin * 60 + trimState.eSec;
         if (endSec <= startSec) { alert("Timpul de sfârșit trebuie să fie mai mare decât cel de început!"); return; }
         const res = window.AndroidRec.trimAudio(fname, startSec, endSec);
@@ -134,8 +134,8 @@
             const fg = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.ForegroundService;
             if (fg) {
                 if (fg.requestPermissions) await fg.requestPermissions();
-                if (fg.createNotificationChannel) await fg.createNotificationChannel({ id: 'rec_bg_channel', name: 'Serviciu Fundal Audio', description: 'Mentine aplicatia activa', importance: 2 });
-                await fg.startForegroundService({ id: 3001, title: 'Mix Ambiental', body: 'Redare în fundal activă.', smallIcon: 'ic_stat_icon_config_sample', notificationChannelId: 'rec_bg_channel', serviceType: 128 });
+                if (fg.createNotificationChannel) await fg.createNotificationChannel({ id: 'music_bg_channel', name: 'Music Background', description: 'Audio playback', importance: 1 });
+                await fg.startForegroundService({ id: 3001, title: 'Mix Ambiental', body: 'Audio activ', smallIcon: 'ic_stat_icon_config_sample', notificationChannelId: 'music_bg_channel', serviceType: 128 });
             }
         } catch (e) {}
     }
@@ -181,7 +181,7 @@
         const ppBtn = document.getElementById('playPauseBtn'), badge = document.getElementById('statusBadge');
         if (!isRec) { ppBtn.textContent = "▶ START"; ppBtn.className = "rec-btn idle"; }
         else if (isPaused) { ppBtn.textContent = "▶ CONTINUĂ"; ppBtn.className = "rec-btn idle"; badge.textContent = "⏸ ÎN PAUZĂ"; badge.className = "status-badge"; }
-        else { ppBtn.textContent = "⏸ PAUZĂ"; ppBtn.className = "rec-btn pause"; badge.textContent = "🔴 ÎNREGISTREAZĂ ÎN FUNDAL..."; badge.className = "status-badge active"; }
+        else { ppBtn.textContent = "⏸ PAUZĂ"; ppBtn.className = "rec-btn pause"; badge.textContent = "🔴 ACTIV ÎN FUNDAL..."; badge.className = "status-badge active"; }
     }
 
     function updateRecTimer() {
@@ -202,12 +202,11 @@
         list.forEach(item => {
             const opt = document.createElement('option'); opt.value = item.name; opt.textContent = item.name + ' (' + item.sizeKb + ' KB)'; sel.appendChild(opt);
             const div = document.createElement('div'); div.className = "file-item";
-            div.innerHTML = `<div class="file-info"><b>${item.name}</b><small>${item.sizeKb} KB</small></div><div class="file-actions"><button class="small-btn" style="color:#00e676;" onclick="window.AndroidRec.playFile('${item.name}')">▶</button><button class="small-btn" style="color:#ff5252;" onclick="delRec('${item.name}')">🗑️</button></div>`;
+            div.innerHTML = `<div class="file-info"><b>${item.name}</b><small>${item.sizeKb} KB</small></div><div class="file-actions"><button class="small-btn" style="color:#00e676;" onclick="window.AndroidRec.playFile('${item.name}')">▶ Play</button><button class="small-btn" style="color:#ffb74d;" onclick="window.AndroidRec.pauseFile()">⏸ Pauză</button><button class="small-btn" style="color:#fff;" onclick="window.AndroidRec.stopPlay()">⏹ Stop</button><button class="small-btn" style="color:#ff5252;" onclick="delRec('${item.name}')">🗑️</button></div>`;
             box.appendChild(div);
         });
     }
 
-    function stopPlayback() { if (window.AndroidRec) window.AndroidRec.stopPlay(); }
     function delRec(name) { if (confirm("Ștergi " + name + "?")) { window.AndroidRec.deleteFile(name); refreshFiles(); } }
     loadCfg(); refreshFiles();
 </script>
