@@ -202,7 +202,7 @@ public class MusicService extends Service {
         mediaSession.setActive(true);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, buildPlayerNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+            startForeground(NOTIF_ID, buildPlayerNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         } else {
             startForeground(NOTIF_ID, buildPlayerNotification());
         }
@@ -265,4 +265,4 @@ public class MusicService extends Service {
         if (isRecording && recorder != null) { try { recorder.stop(); recorder.release(); } catch (Exception ignored) {} }
         super.onDestroy();
     }
-          }
+                }
