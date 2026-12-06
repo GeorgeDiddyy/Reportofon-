@@ -79,13 +79,15 @@ public class MusicService extends Service {
         }
         int targetMins = (limitMinutes > 0) ? limitMinutes : 60;
         long totalDurationMs = targetMins * 60000L;
-        String durStr = String.format(Locale.getDefault(), "%02d:00", targetMins);
+        long remainingMs = Math.max(0L, totalDurationMs - elapsedMs);
+        long remSec = remainingMs / 1000L;
+        String remStr = String.format(Locale.getDefault(), "%02d:%02d", remSec / 60, remSec % 60);
 
         if (mediaSession != null) {
             mediaSession.setMetadata(new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, "Mix Ambiental • Deep Focus")
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, (activePlay ? "Redare activă • " : (isPaused ? "Pauză • " : "Pregătit • ")) + durStr)
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, totalDurationMs)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, (activePlay ? "Rămas • " : (isPaused ? "Pauză • " : "Pregătit • ")) + remStr)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, remainingMs)
                 .build());
             mediaSession.setPlaybackState(new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_STOP)
@@ -107,8 +109,8 @@ public class MusicService extends Service {
         String ppLabel = activePlay ? "Pauză" : "Play";
 
         Notification.Builder b = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ? new Notification.Builder(this, CHANNEL_ID) : new Notification.Builder(this);
-        b.setContentTitle("Mix Ambiental • " + durStr)
-         .setContentText(activePlay ? "Redare în curs (Volum: Pauză)" : (isPaused ? "În pauză (Volum: Continuă)" : "Pregătit (Volum: Start)"))
+        b.setContentTitle("Mix Ambiental • Rămas " + remStr)
+         .setContentText(activePlay ? "Redare în curs (Volum: Stop)" : (isPaused ? "În pauză" : "Pregătit (Volum: Start)"))
          .setSmallIcon(android.R.drawable.ic_media_play).setOngoing(true).setOnlyAlertOnce(true)
          .setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(openPi)
          .addAction(new Notification.Action.Builder(ppIcon, ppLabel, ppPi).build())
@@ -139,15 +141,11 @@ public class MusicService extends Service {
     }
 
     public void doPlayPause() {
-        long now = System.currentTimeMillis();
-        if (now - lastVolToggleMs < 450) return;
-        lastVolToggleMs = now;
-
         if (!isRecording) { doStart(); return; }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && recorder != null) {
-                if (!isPaused) { recorder.pause(); accumulatedMs += (now - startTimeMs); isPaused = true; vibratePattern(2); }
-                else { recorder.resume(); startTimeMs = now; isPaused = false; vibratePattern(1); }
+                if (!isPaused) { recorder.pause(); accumulatedMs += (System.currentTimeMillis() - startTimeMs); isPaused = true; vibratePattern(2); }
+                else { recorder.resume(); startTimeMs = System.currentTimeMillis(); isPaused = false; vibratePattern(1); }
                 refreshNotif();
             }
         } catch (Exception ignored) {}
@@ -163,106 +161,21 @@ public class MusicService extends Service {
             if (restartNext) timerHandler.postDelayed(this::doStart, 400);
         } catch (Exception e) { isRecording = false; isPaused = false; }
     }
-    @Override
-    public void onCreate() {
-        super.onCreate();
-        cmdReceiver = new BroadcastReceiver() {
-            @Override public void onReceive(Context c, Intent i) {
-                String a = i.getAction();
-                if (ACT_START.equals(a)) doStart();
-                else if (ACT_PLAY_PAUSE.equals(a)) doPlayPause();
-                else if (ACT_STOP.equals(a)) doStop(false);
-            }
-        };
-        IntentFilter f = new IntentFilter(); f.addAction(ACT_START); f.addAction(ACT_PLAY_PAUSE); f.addAction(ACT_STOP);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(cmdReceiver, f, Context.RECEIVER_NOT_EXPORTED);
-        else registerReceiver(cmdReceiver, f);
 
-        mediaSession = new MediaSession(this, "MusicBgSession");
-        mediaSession.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { doPlayPause(); }
-            @Override public void onPause() { doPlayPause(); }
-            @Override public void onSkipToNext() { doStop(false); }
-            @Override public void onStop() { doStop(false); }
-            @Override public boolean onMediaButtonEvent(Intent i) {
-                KeyEvent ke = i.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
-                if (ke != null && ke.getAction() == KeyEvent.ACTION_DOWN && ke.getRepeatCount() == 0) {
-                    if (ke.getKeyCode() == KeyEvent.KEYCODE_MEDIA_STOP || ke.getKeyCode() == KeyEvent.KEYCODE_MEDIA_NEXT) doStop(false);
-                    else doPlayPause();
-                    return true;
-                }
-                return super.onMediaButtonEvent(i);
+    public void doVolumeStartStop() {
+        long now = System.currentTimeMillis();
+        if (now - lastVolToggleMs < 450) return;
+        lastVolToggleMs = now;
+        if (!isRecording) doStart();
+        else doStop(false);
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        if (e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP || e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                startMusicSvc(MusicService.isRecording ? MusicService.ACT_STOP : MusicService.ACT_START);
             }
-        });
-        mediaSession.setPlaybackToRemote(new VolumeProvider(VolumeProvider.VOLUME_CONTROL_RELATIVE, 100, 50) {
-            @Override public void onAdjustVolume(int direction) {
-                if (direction != 0) timerHandler.post(() -> doPlayPause());
-            }
-        });
-        mediaSession.setActive(true);
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, buildPlayerNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-        } else {
-            startForeground(NOTIF_ID, buildPlayerNotification());
+            return true;
         }
-
-        keepAudioRunning = true;
-        audioThread = new Thread(() -> {
-            try {
-                int sr = 8000, bs = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-                silentTrack = new AudioTrack(
-                    new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build(),
-                    new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(sr).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build(),
-                    bs, AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE);
-                short[] silence = new short[bs / 2]; silentTrack.play();
-                while (keepAudioRunning) silentTrack.write(silence, 0, silence.length);
-                silentTrack.stop(); silentTrack.release();
-            } catch (Exception ignored) {}
-        });
-        audioThread.start();
-
-        timerRunnable = new Runnable() {
-            @Override public void run() {
-                if (isRecording && !isPaused && limitMinutes > 0) {
-                    long sec = (accumulatedMs + (System.currentTimeMillis() - startTimeMs)) / 1000;
-                    if (sec >= limitMinutes * 60L) doStop(autoSplit);
-                }
-                timerHandler.postDelayed(this, 1000);
-            }
-        };
-        timerHandler.postDelayed(timerRunnable, 1000);
+        return super.dispatchKeyEvent(e);
     }
-
-    @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && intent.getAction() != null) {
-            String a = intent.getAction();
-            if (ACT_START.equals(a)) doStart();
-            else if (ACT_PLAY_PAUSE.equals(a)) doPlayPause();
-            else if (ACT_STOP.equals(a)) doStop(false);
-            else if (ACT_REFRESH.equals(a)) refreshNotif();
-        }
-        return START_STICKY;
-    }
-
-    @Override public void onTaskRemoved(Intent rootIntent) {
-        if (isRecording) {
-            Intent restart = new Intent(getApplicationContext(), MusicService.class);
-            PendingIntent pi = PendingIntent.getService(this, 2, restart, PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE);
-            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-            if (am != null) am.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 500, pi);
-        }
-        super.onTaskRemoved(rootIntent);
-    }
-
-    @Override public IBinder onBind(Intent intent) { return null; }
-
-    @Override public void onDestroy() {
-        keepAudioRunning = false;
-        timerHandler.removeCallbacks(timerRunnable);
-        try { if (cmdReceiver != null) unregisterReceiver(cmdReceiver); } catch (Exception ignored) {}
-        if (mediaSession != null) { mediaSession.setActive(false); mediaSession.release(); }
-        if (isRecording && recorder != null) { try { recorder.stop(); recorder.release(); } catch (Exception ignored) {} }
-        super.onDestroy();
-    }
-}
+    
