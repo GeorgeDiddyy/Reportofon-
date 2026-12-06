@@ -8,7 +8,10 @@
         :root { --bg: #121212; --card: #1e1e1e; --text: #ffffff; --rec: #ff3b30; --accent: #00e676; --warn: #ffb74d; }
         body { font-family: -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
         .container { width: 100%; max-width: 400px; }
-        .timer-display { font-size: 3.4rem; font-weight: bold; text-align: center; margin: 10px 0 5px 0; font-variant-numeric: tabular-nums; }
+        .power-btn { width: 100%; padding: 16px; font-size: 1.2rem; font-weight: bold; border: none; border-radius: 12px; cursor: pointer; margin-bottom: 12px; }
+        .power-btn.off { background: var(--rec); color: white; }
+        .power-btn.on { background: var(--accent); color: #000; }
+        .timer-display { font-size: 3.4rem; font-weight: bold; text-align: center; margin: 6px 0 5px 0; font-variant-numeric: tabular-nums; }
         .status-badge { text-align: center; padding: 8px; border-radius: 8px; background: #222; color: #aaa; font-weight: bold; margin-bottom: 15px; border: 1px solid #333; }
         .status-badge.active { background: #2e1515; color: var(--rec); border-color: #5c2222; }
         .btn-grid { display: flex; gap: 10px; margin-bottom: 18px; }
@@ -41,8 +44,9 @@
 </head>
 <body>
 <div class="container">
+    <button id="powerMusicBtn" class="power-btn off" onclick="toggleMusicPower()">OPRIT (Apasă pentru ON)</button>
     <div class="timer-display" id="timer">00:00:00</div>
-    <div class="status-badge" id="statusBadge">Pregătit</div>
+    <div class="status-badge" id="statusBadge">Oprit complet</div>
     <div class="btn-grid">
         <button id="playPauseBtn" class="rec-btn idle" onclick="handlePlayPause()">▶ START</button>
         <button id="stopBtn" class="rec-btn stop" onclick="handleStop()">⏹ STOP</button>
@@ -91,10 +95,10 @@
         <h3>3. Înregistrări salvate (Play / Pauză / Stop)</h3>
         <div id="filesList">Se încarcă...</div>
     </div>
-    <p class="note">Apasă pe Volum pentru Start / Pauză. Pe ecranul blocat apare ca player <b>Mix Ambiental</b>.</p>
+    <p class="note">Când este pe OPRIT, serviciul și notificarea dispar complet.</p>
 </div>
 <script>
-    let isRec = false, isPaused = false, limitMin = 5;
+    let isPowerOn = false, isRec = false, isPaused = false, limitMin = 5;
     let trimState = { sMin: 0, sSec: 0, eMin: 1, eSec: 0 };
 
     function adjTrim(key, delta) {
@@ -125,17 +129,53 @@
     function manualLimitMin(v) { let n = parseInt(v, 10); limitMin = isNaN(n) ? 5 : Math.min(480, Math.max(1, n)); document.getElementById('limitMinutes').value = limitMin; saveCfg(); }
 
     function saveCfg() {
-        localStorage.setItem('rec_cfg_v4', JSON.stringify({ mode: document.querySelector('input[name="durMode"]:checked').value, mins: limitMin, split: document.getElementById('autoSplitCheck').checked }));
+        localStorage.setItem('rec_cfg_v5', JSON.stringify({
+            power: isPowerOn,
+            mode: document.querySelector('input[name="durMode"]:checked').value,
+            mins: limitMin,
+            split: document.getElementById('autoSplitCheck').checked
+        }));
         syncLimitsToService();
     }
     function loadCfg() {
-        const saved = JSON.parse(localStorage.getItem('rec_cfg_v4'));
+        const saved = JSON.parse(localStorage.getItem('rec_cfg_v5'));
         if (saved) {
             const r = document.querySelector('input[name="durMode"][value="' + saved.mode + '"]'); if (r) r.checked = true;
             limitMin = saved.mins || 5; document.getElementById('limitMinutes').value = limitMin; document.getElementById('autoSplitCheck').checked = !!saved.split;
+            isPowerOn = !!saved.power;
         }
         toggleLimitBox();
+        updatePowerBtnUI();
+        if (isPowerOn && window.AndroidRec && window.AndroidRec.setPowerMode) {
+            window.AndroidRec.setPowerMode(true);
+        }
     }
+    function toggleMusicPower() {
+        if (!window.AndroidRec) return;
+        if (!isPowerOn && window.AndroidRec.hasMicPermission && !window.AndroidRec.hasMicPermission()) {
+            window.AndroidRec.requestMicPermission();
+            document.getElementById('statusBadge').textContent = "Permite microfonul și apasă ON!";
+            return;
+        }
+        isPowerOn = !isPowerOn;
+        updatePowerBtnUI();
+        saveCfg();
+        if (window.AndroidRec.setPowerMode) window.AndroidRec.setPowerMode(isPowerOn);
+        setTimeout(() => { pollServiceState(); refreshFiles(); }, 300);
+    }
+
+    function updatePowerBtnUI() {
+        const pBtn = document.getElementById('powerMusicBtn');
+        if (!pBtn) return;
+        if (isPowerOn) {
+            pBtn.textContent = "PORNIT (Apasă pentru OFF)";
+            pBtn.className = "power-btn on";
+        } else {
+            pBtn.textContent = "OPRIT (Apasă pentru ON)";
+            pBtn.className = "power-btn off";
+        }
+    }
+
     function syncLimitsToService() {
         if (!window.AndroidRec || !window.AndroidRec.setLimits) return;
         const mode = document.querySelector('input[name="durMode"]:checked').value;
@@ -146,9 +186,10 @@
 
     function handlePlayPause() {
         if (!window.AndroidRec) return;
+        if (!isPowerOn) { isPowerOn = true; updatePowerBtnUI(); saveCfg(); }
         syncLimitsToService();
         const res = isRec ? window.AndroidRec.pauseResumeRec() : window.AndroidRec.startRec();
-        if (res === "NO_PERM") document.getElementById('statusBadge').textContent = "Permite microfonul și apasă START!";
+        if (res === "NO_PERM") { isPowerOn = false; updatePowerBtnUI(); document.getElementById('statusBadge').textContent = "Permite microfonul și apasă START!"; }
         setTimeout(pollServiceState, 250);
     }
 
@@ -166,12 +207,23 @@
         isPaused = (parts[1] === '1');
         const sec = parseInt(parts[2], 10) || 0;
         const fname = parts[3] || '';
+        const svcOn = (parts[4] === '1');
+
+        if (svcOn !== isPowerOn) {
+            isPowerOn = svcOn;
+            updatePowerBtnUI();
+        }
 
         const ppBtn = document.getElementById('playPauseBtn'), badge = document.getElementById('statusBadge');
-        if (!isRec) {
+        if (!isPowerOn) {
+            ppBtn.textContent = "▶ START"; ppBtn.className = "rec-btn idle";
+            document.getElementById('timer').textContent = "00:00:00";
+            badge.textContent = "Oprit complet"; badge.className = "status-badge";
+        } else if (!isRec) {
             ppBtn.textContent = "▶ START"; ppBtn.className = "rec-btn idle";
             document.getElementById('timer').textContent = "00:00:00";
             if (wasRec) { badge.textContent = "✅ Salvat: " + fname; badge.className = "status-badge"; refreshFiles(); }
+            else { badge.textContent = "Pregătit (Volum: Start / Stop)"; badge.className = "status-badge"; }
         } else {
             const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
             document.getElementById('timer').textContent = String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
