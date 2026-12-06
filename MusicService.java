@@ -169,13 +169,110 @@ public class MusicService extends Service {
         if (!isRecording) doStart();
         else doStop(false);
     }
-    @Override public boolean dispatchKeyEvent(KeyEvent e) {
-        if (e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP || e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
-                startMusicSvc(MusicService.isRecording ? MusicService.ACT_STOP : MusicService.ACT_START);
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        cmdReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                String a = i.getAction();
+                if (ACT_START.equals(a)) doStart();
+                else if (ACT_PLAY_PAUSE.equals(a)) doPlayPause();
+                else if (ACT_STOP.equals(a)) doStop(false);
             }
-            return true;
+        };
+        IntentFilter f = new IntentFilter(); f.addAction(ACT_START); f.addAction(ACT_PLAY_PAUSE); f.addAction(ACT_STOP);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(cmdReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(cmdReceiver, f);
+
+        mediaSession = new MediaSession(this, "MusicBgSession");
+        mediaSession.setCallback(new MediaSession.Callback() {
+            @Override public void onPlay() { doPlayPause(); }
+            @Override public void onPause() { doPlayPause(); }
+            @Override public void onSkipToNext() { doStop(false); }
+            @Override public void onStop() { doStop(false); }
+            @Override public boolean onMediaButtonEvent(Intent i) {
+                KeyEvent ke = i.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                if (ke != null && ke.getAction() == KeyEvent.ACTION_DOWN && ke.getRepeatCount() == 0) {
+                    if (ke.getKeyCode() == KeyEvent.KEYCODE_MEDIA_STOP || ke.getKeyCode() == KeyEvent.KEYCODE_MEDIA_NEXT) doStop(false);
+                    else doPlayPause();
+                    return true;
+                }
+                return super.onMediaButtonEvent(i);
+            }
+        });
+        mediaSession.setPlaybackToRemote(new VolumeProvider(VolumeProvider.VOLUME_CONTROL_RELATIVE, 100, 50) {
+            @Override public void onAdjustVolume(int direction) {
+                if (direction != 0) timerHandler.post(() -> doVolumeStartStop());
+            }
+        });
+        mediaSession.setActive(true);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, buildPlayerNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        } else {
+            startForeground(NOTIF_ID, buildPlayerNotification());
         }
-        return super.dispatchKeyEvent(e);
+
+        keepAudioRunning = true;
+        audioThread = new Thread(() -> {
+            try {
+                int sr = 8000, bs = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                silentTrack = new AudioTrack(
+                    new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build(),
+                    new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(sr).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build(),
+                    bs, AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE);
+                short[] silence = new short[bs / 2]; silentTrack.play();
+                while (keepAudioRunning) silentTrack.write(silence, 0, silence.length);
+                silentTrack.stop(); silentTrack.release();
+            } catch (Exception ignored) {}
+        });
+        audioThread.start();
+
+        timerRunnable = new Runnable() {
+            @Override public void run() {
+                if (isRecording && !isPaused) {
+                    long sec = (accumulatedMs + (System.currentTimeMillis() - startTimeMs)) / 1000;
+                    if (limitMinutes > 0 && sec >= limitMinutes * 60L) {
+                        doStop(autoSplit);
+                    } else {
+                        refreshNotif();
+                    }
+                }
+                timerHandler.postDelayed(this, 1000);
+            }
+        };
+        timerHandler.postDelayed(timerRunnable, 1000);
     }
-    
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && intent.getAction() != null) {
+            String a = intent.getAction();
+            if (ACT_START.equals(a)) doStart();
+            else if (ACT_PLAY_PAUSE.equals(a)) doPlayPause();
+            else if (ACT_STOP.equals(a)) doStop(false);
+            else if (ACT_REFRESH.equals(a)) refreshNotif();
+        }
+        return START_STICKY;
+    }
+
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        if (isRecording) {
+            Intent restart = new Intent(getApplicationContext(), MusicService.class);
+            PendingIntent pi = PendingIntent.getService(this, 2, restart, PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE);
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am != null) am.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 500, pi);
+        }
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    @Override public void onDestroy() {
+        keepAudioRunning = false;
+        timerHandler.removeCallbacks(timerRunnable);
+        try { if (cmdReceiver != null) unregisterReceiver(cmdReceiver); } catch (Exception ignored) {}
+        if (mediaSession != null) { mediaSession.setActive(false); mediaSession.release(); }
+        if (isRecording && recorder != null) { try { recorder.stop(); recorder.release(); } catch (Exception ignored) {} }
+        super.onDestroy();
+    }
+}
