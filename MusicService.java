@@ -14,6 +14,7 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 
 public class MusicService extends Service {
+    public static boolean serviceActive = false;
     public static boolean isRecording = false, isPaused = false;
     public static String currentFileName = "";
     public static long startTimeMs = 0, accumulatedMs = 0;
@@ -29,11 +30,12 @@ public class MusicService extends Service {
     private Runnable timerRunnable;
     private long lastVolToggleMs = 0;
 
-    private static final String CHANNEL_ID = "music_bg_service_v5";
+    private static final String CHANNEL_ID = "music_bg_service_v6";
     public static final String ACT_PLAY_PAUSE = "com.audio.reportofon.SVC_PLAY_PAUSE";
     public static final String ACT_STOP = "com.audio.reportofon.SVC_STOP";
     public static final String ACT_START = "com.audio.reportofon.SVC_START";
     public static final String ACT_REFRESH = "com.audio.reportofon.SVC_REFRESH";
+    public static final String ACT_DISABLE = "com.audio.reportofon.SVC_DISABLE";
     private static final int NOTIF_ID = 5050;
     private BroadcastReceiver cmdReceiver;
 
@@ -120,12 +122,14 @@ public class MusicService extends Service {
     }
 
     private void refreshNotif() {
+        if (!serviceActive) return;
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) nm.notify(NOTIF_ID, buildPlayerNotification());
     }
 
     public void doStart() {
         if (isRecording) return;
+        serviceActive = true;
         try {
             currentFileName = "Track_" + new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.getDefault()).format(new Date()) + ".m4a";
             recorder = new MediaRecorder();
@@ -141,6 +145,7 @@ public class MusicService extends Service {
     }
 
     public void doPlayPause() {
+        if (!serviceActive) return;
         if (!isRecording) { doStart(); return; }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && recorder != null) {
@@ -158,11 +163,12 @@ public class MusicService extends Service {
             isRecording = false; isPaused = false; accumulatedMs = 0;
             vibratePattern(2); refreshNotif();
             exportToPublicMusic(new File(getRecFolder(), currentFileName), currentFileName);
-            if (restartNext) timerHandler.postDelayed(this::doStart, 400);
+            if (restartNext && serviceActive) timerHandler.postDelayed(this::doStart, 400);
         } catch (Exception e) { isRecording = false; isPaused = false; }
     }
 
     public void doVolumeStartStop() {
+        if (!serviceActive) return;
         long now = System.currentTimeMillis();
         if (now - lastVolToggleMs < 450) return;
         lastVolToggleMs = now;
@@ -191,6 +197,7 @@ public class MusicService extends Service {
             @Override public void onSkipToNext() { doStop(false); }
             @Override public void onStop() { doStop(false); }
             @Override public boolean onMediaButtonEvent(Intent i) {
+                if (!serviceActive) return super.onMediaButtonEvent(i);
                 KeyEvent ke = i.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
                 if (ke != null && ke.getAction() == KeyEvent.ACTION_DOWN && ke.getRepeatCount() == 0) {
                     if (ke.getKeyCode() == KeyEvent.KEYCODE_MEDIA_STOP || ke.getKeyCode() == KeyEvent.KEYCODE_MEDIA_NEXT) doStop(false);
@@ -202,62 +209,78 @@ public class MusicService extends Service {
         });
         mediaSession.setPlaybackToRemote(new VolumeProvider(VolumeProvider.VOLUME_CONTROL_RELATIVE, 100, 50) {
             @Override public void onAdjustVolume(int direction) {
-                if (direction != 0) timerHandler.post(() -> doVolumeStartStop());
+                if (direction != 0 && serviceActive) timerHandler.post(() -> doVolumeStartStop());
             }
         });
         mediaSession.setActive(true);
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, buildPlayerNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-        } else {
-            startForeground(NOTIF_ID, buildPlayerNotification());
-        }
-
-        keepAudioRunning = true;
-        audioThread = new Thread(() -> {
-            try {
-                int sr = 8000, bs = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-                silentTrack = new AudioTrack(
-                    new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build(),
-                    new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(sr).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build(),
-                    bs, AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE);
-                short[] silence = new short[bs / 2]; silentTrack.play();
-                while (keepAudioRunning) silentTrack.write(silence, 0, silence.length);
-                silentTrack.stop(); silentTrack.release();
-            } catch (Exception ignored) {}
-        });
-        audioThread.start();
-
-        timerRunnable = new Runnable() {
-            @Override public void run() {
-                if (isRecording && !isPaused) {
-                    long sec = (accumulatedMs + (System.currentTimeMillis() - startTimeMs)) / 1000;
-                    if (limitMinutes > 0 && sec >= limitMinutes * 60L) {
-                        doStop(autoSplit);
-                    } else {
-                        refreshNotif();
-                    }
-                }
-                timerHandler.postDelayed(this, 1000);
-            }
-        };
-        timerHandler.postDelayed(timerRunnable, 1000);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && intent.getAction() != null) {
-            String a = intent.getAction();
-            if (ACT_START.equals(a)) doStart();
-            else if (ACT_PLAY_PAUSE.equals(a)) doPlayPause();
-            else if (ACT_STOP.equals(a)) doStop(false);
-            else if (ACT_REFRESH.equals(a)) refreshNotif();
+        String a = (intent != null) ? intent.getAction() : null;
+        if (ACT_DISABLE.equals(a)) {
+            serviceActive = false;
+            if (isRecording) doStop(false);
+            if (mediaSession != null) mediaSession.setActive(false);
+            stopForeground(true);
+            stopSelf();
+            return START_NOT_STICKY;
         }
+        if (!serviceActive && !ACT_START.equals(a) && !ACT_REFRESH.equals(a)) {
+            if (mediaSession != null) mediaSession.setActive(false);
+            stopForeground(true);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        serviceActive = true;
+        if (mediaSession != null && !mediaSession.isActive()) mediaSession.setActive(true);
+
+        if (!keepAudioRunning) {
+            keepAudioRunning = true;
+            audioThread = new Thread(() -> {
+                try {
+                    int sr = 8000, bs = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                    silentTrack = new AudioTrack(
+                        new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build(),
+                        new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(sr).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build(),
+                        bs, AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE);
+                    short[] silence = new short[bs / 2]; silentTrack.play();
+                    while (keepAudioRunning) silentTrack.write(silence, 0, silence.length);
+                    silentTrack.stop(); silentTrack.release();
+                } catch (Exception ignored) {}
+            });
+            audioThread.start();
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, buildPlayerNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(NOTIF_ID, buildPlayerNotification());
+            }
+
+            timerRunnable = new Runnable() {
+                @Override public void run() {
+                    if (isRecording && !isPaused) {
+                        long sec = (accumulatedMs + (System.currentTimeMillis() - startTimeMs)) / 1000;
+                        if (limitMinutes > 0 && sec >= limitMinutes * 60L) doStop(autoSplit);
+                        else refreshNotif();
+                    }
+                    timerHandler.postDelayed(this, 1000);
+                }
+            };
+            timerHandler.postDelayed(timerRunnable, 1000);
+        }
+
+        if (ACT_START.equals(a)) doStart();
+        else if (ACT_PLAY_PAUSE.equals(a)) doPlayPause();
+        else if (ACT_STOP.equals(a)) doStop(false);
+        else if (ACT_REFRESH.equals(a)) refreshNotif();
+
         return START_STICKY;
     }
 
     @Override public void onTaskRemoved(Intent rootIntent) {
-        if (isRecording) {
-            Intent restart = new Intent(getApplicationContext(), MusicService.class);
+        if (serviceActive) {
+            Intent restart = new Intent(getApplicationContext(), MusicService.class).setAction(ACT_REFRESH);
             PendingIntent pi = PendingIntent.getService(this, 2, restart, PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE);
             AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
             if (am != null) am.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 500, pi);
