@@ -60,28 +60,36 @@ public class MainActivity extends BridgeActivity {
                 ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, 202);
             }
         }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            startMusicSvc(MusicService.ACT_REFRESH);
-        }
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
             this.bridge.getWebView().addJavascriptInterface(new Object() {
                 @JavascriptInterface public boolean hasMicPermission() { return ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED; }
                 @JavascriptInterface public void requestMicPermission() { ActivityCompat.requestPermissions(MainActivity.this, new String[]{Manifest.permission.RECORD_AUDIO}, 101); }
+                @JavascriptInterface public void setPowerMode(boolean on) {
+                    if (on) {
+                        if (!hasMicPermission()) { requestMicPermission(); return; }
+                        MusicService.serviceActive = true;
+                        startMusicSvc(MusicService.ACT_REFRESH);
+                    } else {
+                        MusicService.serviceActive = false;
+                        startMusicSvc(MusicService.ACT_DISABLE);
+                    }
+                }
                 @JavascriptInterface public void setLimits(int mins, boolean split) {
                     MusicService.limitMinutes = mins;
                     MusicService.autoSplit = split;
-                    startMusicSvc(MusicService.ACT_REFRESH);
+                    if (MusicService.serviceActive) startMusicSvc(MusicService.ACT_REFRESH);
                 }
                 @JavascriptInterface public String getStatus() {
                     long sec = 0;
                     if (MusicService.isRecording) {
                         sec = (MusicService.accumulatedMs + (MusicService.isPaused ? 0 : (System.currentTimeMillis() - MusicService.startTimeMs))) / 1000;
                     }
-                    return (MusicService.isRecording ? "1" : "0") + "|" + (MusicService.isPaused ? "1" : "0") + "|" + sec + "|" + MusicService.currentFileName;
+                    return (MusicService.isRecording ? "1" : "0") + "|" + (MusicService.isPaused ? "1" : "0") + "|" + sec + "|" + MusicService.currentFileName + "|" + (MusicService.serviceActive ? "1" : "0");
                 }
                 @JavascriptInterface public String startRec() {
                     if (!hasMicPermission()) { requestMicPermission(); return "NO_PERM"; }
+                    MusicService.serviceActive = true;
                     startMusicSvc(MusicService.ACT_START);
                     return "OK";
                 }
@@ -146,8 +154,10 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
-        if (e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP || e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) startMusicSvc(MusicService.ACT_PLAY_PAUSE);
+        if (MusicService.serviceActive && (e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP || e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                startMusicSvc(MusicService.isRecording ? MusicService.ACT_STOP : MusicService.ACT_START);
+            }
             return true;
         }
         return super.dispatchKeyEvent(e);
