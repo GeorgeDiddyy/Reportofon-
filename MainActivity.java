@@ -85,6 +85,10 @@ public class MainActivity extends BridgeActivity {
                     MusicService.vadEnabled = on;
                     MusicService.vadThreshold = Math.max(200, threshPct * 160);
                 }
+                @JavascriptInterface public void setExtraCfg(int delayMs, boolean hq) {
+                    MusicService.vadDelayMs = Math.max(1000, delayMs);
+                    MusicService.hqAudio = hq;
+                }
                 @JavascriptInterface public int getAmpPct() {
                     return MusicService.currentAmpPct;
                 }
@@ -145,7 +149,7 @@ public class MainActivity extends BridgeActivity {
                     } catch (Exception ignored) {}
                     return arr.toString();
                 }
-                @JavascriptInterface public void playFile(String name) {
+                                @JavascriptInterface public void playFile(String name) {
                     try {
                         if (player != null && playingFileName.equals(name) && !player.isPlaying()) { player.start(); return; }
                         if (player != null) { player.stop(); player.release(); player = null; }
@@ -156,6 +160,53 @@ public class MainActivity extends BridgeActivity {
                 }
                 @JavascriptInterface public void pauseFile() { try { if (player != null && player.isPlaying()) player.pause(); } catch (Exception ignored) {} }
                 @JavascriptInterface public void stopPlay() { try { playingFileName = ""; if (player != null) { player.stop(); player.release(); player = null; } } catch (Exception ignored) {} }
+                @JavascriptInterface public String getPlayPos() {
+                    try {
+                        if (player != null && !playingFileName.isEmpty()) {
+                            return playingFileName + "|" + (player.isPlaying() ? "1" : "0") + "|" + player.getCurrentPosition() + "|" + Math.max(1, player.getDuration());
+                        }
+                    } catch (Exception ignored) {}
+                    return "|0|0|1";
+                }
+                @JavascriptInterface public void seekTo(int ms) {
+                    try { if (player != null) player.seekTo(ms); } catch (Exception ignored) {}
+                }
+                @JavascriptInterface public boolean renameFile(String oldName, String newName) {
+                    try {
+                        String clean = newName.trim().replaceAll("[^a-zA-Z0-9._ -]", "_");
+                        if (clean.isEmpty()) return false;
+                        if (!clean.endsWith(".m4a")) clean += ".m4a";
+                        File src = new File(getRecFolder(), oldName);
+                        File dst = new File(getRecFolder(), clean);
+                        if (!src.exists() || dst.exists()) return false;
+                        return src.renameTo(dst);
+                    } catch (Exception e) { return false; }
+                }
+                @JavascriptInterface public void shareFile(String name) {
+                    try {
+                        File f = new File(getRecFolder(), name);
+                        if (!f.exists()) return;
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            ContentValues v = new ContentValues();
+                            v.put(MediaStore.Audio.Media.DISPLAY_NAME, name);
+                            v.put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4");
+                            v.put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/MusicRec");
+                            Uri uri = getContentResolver().insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, v);
+                            if (uri != null) {
+                                OutputStream out = getContentResolver().openOutputStream(uri);
+                                FileInputStream in = new FileInputStream(f);
+                                byte[] buf = new byte[4096]; int len;
+                                while ((len = in.read(buf)) > 0) out.write(buf, 0, len);
+                                in.close(); out.close();
+                                Intent sh = new Intent(Intent.ACTION_SEND);
+                                sh.setType("audio/mp4");
+                                sh.putExtra(Intent.EXTRA_STREAM, uri);
+                                sh.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                startActivity(Intent.createChooser(sh, "Trimite înregistrarea"));
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
                 @JavascriptInterface public void deleteFile(String name) { try { File f = new File(getRecFolder(), name); if (f.exists()) f.delete(); } catch (Exception ignored) {} }
             }, "AndroidRec");
         }
