@@ -23,6 +23,9 @@ public class MusicService extends Service {
 
     public static boolean vadEnabled = false;
     public static int vadThreshold = 1500;
+        public static int vadDelayMs = 2200;
+    public static boolean hqAudio = false;
+    
     public static int currentAmpPct = 0;
     private boolean autoPausedBySilence = false;
     private long silenceStartMs = 0;
@@ -143,7 +146,9 @@ public class MusicService extends Service {
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
             recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-            recorder.setAudioEncodingBitRate(96000); recorder.setAudioSamplingRate(44100);
+                        recorder.setAudioEncodingBitRate(hqAudio ? 192000 : 96000);
+            recorder.setAudioSamplingRate(hqAudio ? 48000 : 44100);
+
             recorder.setOutputFile(new File(getRecFolder(), currentFileName).getAbsolutePath());
             recorder.prepare(); recorder.start();
             isRecording = true; isPaused = false; autoPausedBySilence = false;
@@ -307,7 +312,7 @@ public class MusicService extends Service {
                                 if (vadEnabled) {
                                     if (amp >= vadThreshold) {
                                         silenceStartMs = now;
-                                    } else if ((now - silenceStartMs) >= 2200) {
+                                    } else if ((now - silenceStartMs) >= vadDelayMs) {
                                         recorder.pause();
                                         accumulatedMs += (now - startTimeMs);
                                         isPaused = true;
