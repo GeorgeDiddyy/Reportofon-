@@ -52,6 +52,7 @@ public class MainActivity extends BridgeActivity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i);
         else startService(i);
     }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -80,7 +81,14 @@ public class MainActivity extends BridgeActivity {
                     MusicService.autoSplit = split;
                     if (MusicService.serviceActive) startMusicSvc(MusicService.ACT_REFRESH);
                 }
-                @JavascriptInterface public String getStatus() {
+                @JavascriptInterface public void setVad(boolean on, int threshPct) {
+                    MusicService.vadEnabled = on;
+                    MusicService.vadThreshold = Math.max(200, threshPct * 160);
+                }
+                @JavascriptInterface public int getAmpPct() {
+                    return MusicService.currentAmpPct;
+                }
+                                @JavascriptInterface public String getStatus() {
                     long sec = 0;
                     if (MusicService.isRecording) {
                         sec = (MusicService.accumulatedMs + (MusicService.isPaused ? 0 : (System.currentTimeMillis() - MusicService.startTimeMs))) / 1000;
@@ -156,7 +164,11 @@ public class MainActivity extends BridgeActivity {
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         if (MusicService.serviceActive && (e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP || e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
-                startMusicSvc(MusicService.isRecording ? MusicService.ACT_STOP : MusicService.ACT_START);
+                if (e.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP) {
+                    startMusicSvc(MusicService.isRecording ? MusicService.ACT_STOP : MusicService.ACT_START);
+                } else {
+                    if (MusicService.isRecording) startMusicSvc(MusicService.ACT_PLAY_PAUSE);
+                }
             }
             return true;
         }
