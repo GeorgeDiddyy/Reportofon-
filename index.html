@@ -252,6 +252,7 @@
     setInterval(pollServiceState, 1000);
 </script>
     <script>
+        
 (function(){
   // 1. Adaugă cardul "Pauză automată la liniște" deasupra secțiunii 1
   const cards = document.querySelectorAll('.card');
@@ -314,109 +315,97 @@
     };
 
     rng.oninput = () => {
+<script>
+(function(){
+  const cards = document.querySelectorAll('.card');
+  const firstCard = cards[0];
+  if (firstCard && firstCard.parentElement) {
+    const silCard = document.createElement('div');
+    silCard.className = 'card';
+    silCard.innerHTML = `
+      <h3 style="margin-bottom:8px;">🔇 Pauză automată la liniște</h3>
+      <div class="row" style="margin-bottom:8px;">
+        <label style="font-weight:bold;color:#fff;"><input type="checkbox" id="vadEnableChk"> Nu înregistra când e liniște</label>
+      </div>
+      <div id="vadControls" style="display:none;background:#262626;padding:10px;border-radius:8px;">
+        <div style="display:flex;justify-content:space-between;font-size:0.8rem;color:#aaa;margin-bottom:4px;">
+          <span>Prag liniște (Sensibilitate):</span>
+          <span id="vadThreshLbl" style="color:#00e676;font-weight:bold;">15%</span>
+        </div>
+        <input type="range" id="vadThreshRng" min="3" max="60" value="15" style="width:100%;margin-bottom:8px;">
+        <div style="height:8px;background:#121212;border-radius:4px;overflow:hidden;position:relative;margin-bottom:6px;">
+          <div id="vadLevelBar" style="height:100%;width:0%;background:#00e676;transition:width 0.1s;"></div>
+        </div>
+        <small id="vadStateTxt" style="color:#888;display:block;">Se așteaptă pornirea înregistrării...</small>
+      </div>
+    `;
+    firstCard.parentElement.insertBefore(silCard, firstCard);
+  }
+
+  let vadEnabled = localStorage.getItem('rec_vad_on') === '1';
+  let vadThresh = parseInt(localStorage.getItem('rec_vad_th') || '15', 10);
+
+  const chk = document.getElementById('vadEnableChk');
+  const box = document.getElementById('vadControls');
+  const rng = document.getElementById('vadThreshRng');
+  const lbl = document.getElementById('vadThreshLbl');
+  const bar = document.getElementById('vadLevelBar');
+  const txt = document.getElementById('vadStateTxt');
+
+  function syncVadToAndroid() {
+    if (window.AndroidRec && typeof window.AndroidRec.setVad === 'function') {
+      window.AndroidRec.setVad(vadEnabled, vadThresh);
+    }
+  }
+
+  if (chk && box && rng && lbl) {
+    chk.checked = vadEnabled;
+    rng.value = vadThresh;
+    lbl.textContent = vadThresh + '%';
+    box.style.display = vadEnabled ? 'block' : 'none';
+
+    chk.onchange = () => {
+      vadEnabled = chk.checked;
+      box.style.display = vadEnabled ? 'block' : 'none';
+      try { localStorage.setItem('rec_vad_on', vadEnabled ? '1' : '0'); } catch(e) {}
+      syncVadToAndroid();
+    };
+
+    rng.oninput = () => {
       vadThresh = parseInt(rng.value, 10);
       lbl.textContent = vadThresh + '%';
       try { localStorage.setItem('rec_vad_th', String(vadThresh)); } catch(e) {}
+      syncVadToAndroid();
     };
   }
 
-  // Detectăm dacă utilizatorul a apăsat manual PAUZĂ
-  const _origHandlePlayPause = handlePlayPause;
-  handlePlayPause = function() {
-    if (isRec && !isPaused) {
-      manualPauseLock = true;
-      autoPausedBySilence = false;
-    } else if (isRec && isPaused) {
-      manualPauseLock = false;
-      autoPausedBySilence = false;
-      silenceSince = performance.now();
-    } else {
-      manualPauseLock = false;
-      autoPausedBySilence = false;
-      silenceSince = performance.now();
+  syncVadToAndroid();
+
+  setInterval(() => {
+    syncVadToAndroid();
+    if (!vadEnabled) return;
+    if (!isRec) {
+      if (bar) bar.style.width = '0%';
+      if (txt) txt.textContent = 'Se așteaptă pornirea înregistrării...';
+      return;
     }
-    _origHandlePlayPause();
-  };
-
-  async function startVadMonitor() {
-    if (vadRaf || !vadEnabled) return;
-    try {
-      vadStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      vadCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const src = vadCtx.createMediaStreamSource(vadStream);
-      vadAnalyser = vadCtx.createAnalyser();
-      vadAnalyser.fftSize = 256;
-      src.connect(vadAnalyser);
-      const data = new Uint8Array(vadAnalyser.frequencyBinCount);
-      silenceSince = performance.now();
-
-      const loop = () => {
-        if (!vadEnabled || !isRec || manualPauseLock) {
-          stopVadMonitor();
-          return;
-        }
-        vadAnalyser.getByteTimeDomainData(data);
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) {
-          const v = (data[i] - 128) / 128;
-          sum += v * v;
-        }
-        const rms = Math.sqrt(sum / data.length);
-        const pct = Math.min(100, Math.round(rms * 350));
-        if (bar) {
-          bar.style.width = pct + '%';
-          bar.style.background = pct >= vadThresh ? '#00e676' : '#ffb74d';
-        }
-
-        const now = performance.now();
-        if (pct >= vadThresh) {
-          silenceSince = now;
-          if (txt) txt.textContent = '🟢 Sunet detectat — se înregistrează';
-          if (autoPausedBySilence && isPaused && window.AndroidRec) {
-            autoPausedBySilence = false;
-            window.AndroidRec.pauseResumeRec();
-            setTimeout(pollServiceState, 120);
-          }
-        } else {
-          const silSec = ((now - silenceSince) / 1000).toFixed(1);
-          if (!autoPausedBySilence && !isPaused && (now - silenceSince) >= 2000 && window.AndroidRec) {
-            autoPausedBySilence = true;
-            window.AndroidRec.pauseResumeRec();
-            setTimeout(pollServiceState, 120);
-          }
-          if (txt) {
-            txt.textContent = autoPausedBySilence
-              ? '⏸ Pauză automată (liniște) — aștept sunet...'
-              : '⏳ Liniște (' + silSec + 's / 2.0s)...';
-          }
-        }
-        vadRaf = requestAnimationFrame(loop);
-      };
-      vadRaf = requestAnimationFrame(loop);
-    } catch (e) {
-      if (txt) txt.textContent = '⚠️ Microfonul este ocupat de serviciul Android.';
+    let pct = 0;
+    if (window.AndroidRec && typeof window.AndroidRec.getAmpPct === 'function') {
+      pct = window.AndroidRec.getAmpPct();
     }
-  }
-
-  function stopVadMonitor() {
-    if (vadRaf) { cancelAnimationFrame(vadRaf); vadRaf = null; }
-    if (vadStream) { vadStream.getTracks().forEach(t => t.stop()); vadStream = null; }
-    if (vadCtx) { vadCtx.close().catch(()=>{}); vadCtx = null; }
-    if (bar) bar.style.width = '0%';
-    if (txt && !isRec) txt.textContent = 'Se așteaptă pornirea înregistrării...';
-  }
-
-  const _origPoll = pollServiceState;
-  pollServiceState = function() {
-    _origPoll();
-    if (vadEnabled && isRec && !manualPauseLock && !vadRaf) {
-      startVadMonitor();
-    } else if ((!isRec || manualPauseLock) && vadRaf) {
-      stopVadMonitor();
+    if (bar) {
+      bar.style.width = pct + '%';
+      bar.style.background = pct >= vadThresh ? '#00e676' : '#ffb74d';
     }
-  };
+    if (txt) {
+      txt.textContent = isPaused
+        ? '⏸ Pauză automată (liniște) — aștept sunet...'
+        : '🟢 Nivel sunet: ' + pct + '% (Prag: ' + vadThresh + '%)';
+    }
+  }, 250);
 })();
-    </script>
+</script>
+        
     
 </body>
 </html>
