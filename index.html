@@ -34,11 +34,16 @@
         .t-val { min-width: 34px; text-align: center; font-weight: bold; font-size: 1rem; }
         .select-file { width: 100%; padding: 10px; background: #121212; color: white; border: 1px solid #555; border-radius: 8px; margin-bottom: 10px; font-size: 0.9rem; }
         .trim-btn { width: 100%; padding: 12px; background: #2b4a3a; color: var(--accent); border: 1px solid var(--accent); border-radius: 8px; font-weight: bold; font-size: 1rem; cursor: pointer; margin-top: 6px; }
-        .small-btn { background: #333; color: white; border: none; padding: 8px 10px; border-radius: 6px; font-weight: bold; cursor: pointer; }
+        .small-btn { background: #333; color: white; border: none; padding: 8px 9px; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 0.85rem; }
         .file-item { display: flex; flex-direction: column; background: #262626; padding: 10px; border-radius: 8px; margin-bottom: 8px; }
         .file-info { font-size: 0.85rem; word-break: break-all; margin-bottom: 8px; }
         .file-info small { color: #888; display: block; margin-top: 2px; }
-        .file-actions { display: flex; gap: 6px; justify-content: flex-end; }
+        .file-actions { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+        .player-bar { background: #141414; border: 1px solid #333; border-radius: 8px; padding: 10px; margin-bottom: 10px; display: none; }
+        .player-bar-top { display: flex; justify-content: space-between; font-size: 0.8rem; color: #aaa; margin-bottom: 6px; }
+        .chip-row { display: flex; gap: 6px; margin-top: 8px; }
+        .chip-btn { flex: 1; padding: 7px 4px; background: #1a1a1a; color: #ccc; border: 1px solid #444; border-radius: 6px; font-weight: bold; font-size: 0.8rem; cursor: pointer; }
+        .chip-btn.on { background: #1b4332; color: var(--accent); border-color: var(--accent); }
         .note { font-size: 0.8rem; color: #888; text-align: center; }
     </style>
 </head>
@@ -50,6 +55,38 @@
     <div class="btn-grid">
         <button id="playPauseBtn" class="rec-btn idle" onclick="handlePlayPause()">▶ START</button>
         <button id="stopBtn" class="rec-btn stop" onclick="handleStop()">⏹ STOP</button>
+    </div>
+
+    <div class="card" id="vadCardBox">
+        <h3 style="margin-bottom:8px;">🔇 Pauză automată & Calitate audio</h3>
+        <div class="row" style="margin-bottom:8px;">
+            <label style="font-weight:bold;color:#fff;"><input type="checkbox" id="vadEnableChk"> Nu înregistra când e liniște</label>
+        </div>
+        <div id="vadControls" style="display:none;background:#262626;padding:10px;border-radius:8px;margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;font-size:0.8rem;color:#aaa;margin-bottom:4px;">
+                <span>Prag liniște (Sensibilitate):</span>
+                <span id="vadThreshLbl" style="color:#00e676;font-weight:bold;">15%</span>
+            </div>
+            <input type="range" id="vadThreshRng" min="3" max="60" value="15" style="width:100%;margin-bottom:8px;">
+            <div style="height:8px;background:#121212;border-radius:4px;overflow:hidden;position:relative;margin-bottom:6px;">
+                <div id="vadLevelBar" style="height:100%;width:0%;background:#00e676;transition:width 0.1s;"></div>
+            </div>
+            <small id="vadStateTxt" style="color:#888;display:block;margin-bottom:8px;">Se așteaptă pornirea înregistrării...</small>
+            <small style="color:#aaa;display:block;">Pauză după cât timp de liniște:</small>
+            <div class="chip-row" id="delayChips">
+                <button class="chip-btn" data-ms="2000">2 sec</button>
+                <button class="chip-btn" data-ms="4000">4 sec</button>
+                <button class="chip-btn" data-ms="6000">6 sec</button>
+                <button class="chip-btn" data-ms="10000">10 sec</button>
+            </div>
+        </div>
+        <div style="border-top:1px solid #333;padding-top:8px;">
+            <small style="color:#aaa;display:block;">Calitate înregistrare:</small>
+            <div class="chip-row" id="qualChips">
+                <button class="chip-btn" data-hq="0">🎙️ Voce (96 kbps)</button>
+                <button class="chip-btn" data-hq="1">🎵 Muzică HQ (192 kbps)</button>
+            </div>
+        </div>
     </div>
 
     <div class="card">
@@ -92,14 +129,27 @@
     </div>
 
     <div class="card">
-        <h3>3. Înregistrări salvate (Play / Pauză / Stop)</h3>
+        <h3>3. Înregistrări salvate</h3>
+        <div class="player-bar" id="playerBar">
+            <div class="player-bar-top">
+                <span id="playerTrackName" style="font-weight:bold;color:#fff;max-width:65%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">-</span>
+                <span id="playerTimeLbl">00:00 / 00:00</span>
+            </div>
+            <input type="range" id="playerSeekRng" min="0" max="1000" value="0" style="width:100%;">
+        </div>
         <div id="filesList">Se încarcă...</div>
     </div>
-    <p class="note">Când este pe OPRIT, serviciul și notificarea dispar complet.</p>
+    <p class="note">Volum Sus: Start / Stop+Salvare • Volum Jos: Pauză / Continuă</p>
 </div>
 <script>
     let isPowerOn = false, isRec = false, isPaused = false, limitMin = 5;
     let trimState = { sMin: 0, sSec: 0, eMin: 1, eSec: 0 };
+    let playerDurMs = 1, isSeeking = false;
+
+    function fmtMs(ms) {
+        const s = Math.max(0, Math.floor(ms / 1000));
+        return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+    }
 
     function adjTrim(key, delta) {
         if (key.endsWith('Min')) trimState[key] = Math.min(480, Math.max(0, trimState[key] + delta));
@@ -163,8 +213,7 @@
         if (window.AndroidRec.setPowerMode) window.AndroidRec.setPowerMode(isPowerOn);
         setTimeout(() => { pollServiceState(); refreshFiles(); }, 300);
     }
-
-    function updatePowerBtnUI() {
+        function updatePowerBtnUI() {
         const pBtn = document.getElementById('powerMusicBtn');
         if (!pBtn) return;
         if (isPowerOn) {
@@ -223,7 +272,7 @@
             ppBtn.textContent = "▶ START"; ppBtn.className = "rec-btn idle";
             document.getElementById('timer').textContent = "00:00:00";
             if (wasRec) { badge.textContent = "✅ Salvat: " + fname; badge.className = "status-badge"; refreshFiles(); }
-            else { badge.textContent = "Pregătit (Volum: Start / Stop)"; badge.className = "status-badge"; }
+            else { badge.textContent = "Pregătit (Vol+: Start | Vol-: Pauză)"; badge.className = "status-badge"; }
         } else {
             const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
             document.getElementById('timer').textContent = String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
@@ -242,104 +291,132 @@
         list.forEach(item => {
             const opt = document.createElement('option'); opt.value = item.name; opt.textContent = item.name + ' (' + item.sizeKb + ' KB)'; sel.appendChild(opt);
             const div = document.createElement('div'); div.className = "file-item";
-            div.innerHTML = `<div class="file-info"><b>${item.name}</b><small>${item.sizeKb} KB</small></div><div class="file-actions"><button class="small-btn" style="color:#00e676;" onclick="window.AndroidRec.playFile('${item.name}')">▶ Play</button><button class="small-btn" style="color:#ffb74d;" onclick="window.AndroidRec.pauseFile()">⏸ Pauză</button><button class="small-btn" style="color:#fff;" onclick="window.AndroidRec.stopPlay()">⏹ Stop</button><button class="small-btn" style="color:#ff5252;" onclick="delRec('${item.name}')">🗑️</button></div>`;
+            div.innerHTML = `
+              <div class="file-info"><b>${item.name}</b><small>${item.sizeKb} KB</small></div>
+              <div class="file-actions">
+                <button class="small-btn" style="color:#00e676;" onclick="window.AndroidRec.playFile('${item.name}')">▶ Play</button>
+                <button class="small-btn" style="color:#ffb74d;" onclick="window.AndroidRec.pauseFile()">⏸</button>
+                <button class="small-btn" style="color:#fff;" onclick="window.AndroidRec.stopPlay()">⏹</button>
+                <button class="small-btn" style="color:#64b5f6;" onclick="renameRec('${item.name}')">✏️</button>
+                <button class="small-btn" style="color:#81c784;" onclick="window.AndroidRec.shareFile('${item.name}')">📤</button>
+                <button class="small-btn" style="color:#ff5252;" onclick="delRec('${item.name}')">🗑️</button>
+              </div>`;
             box.appendChild(div);
         });
     }
+        function renameRec(oldName) {
+        const base = oldName.replace(/\.m4a$/i, '');
+        const next = prompt("Nume nou pentru înregistrare:", base);
+        if (next && next.trim() && window.AndroidRec && window.AndroidRec.renameFile) {
+            if (window.AndroidRec.renameFile(oldName, next.trim())) refreshFiles();
+            else alert("Numele există deja sau este invalid!");
+        }
+    }
 
     function delRec(name) { if (confirm("Ștergi " + name + "?")) { window.AndroidRec.deleteFile(name); refreshFiles(); } }
-    loadCfg(); syncLimitsToService(); refreshFiles();
-    setInterval(pollServiceState, 1000);
-</script>
-<script>
-(function(){
-  const cards = document.querySelectorAll('.card');
-  const firstCard = cards[0];
-  if (firstCard && firstCard.parentElement) {
-    const silCard = document.createElement('div');
-    silCard.className = 'card';
-    silCard.innerHTML = `
-      <h3 style="margin-bottom:8px;">🔇 Pauză automată la liniște</h3>
-      <div class="row" style="margin-bottom:8px;">
-        <label style="font-weight:bold;color:#fff;"><input type="checkbox" id="vadEnableChk"> Nu înregistra când e liniște</label>
-      </div>
-      <div id="vadControls" style="display:none;background:#262626;padding:10px;border-radius:8px;">
-        <div style="display:flex;justify-content:space-between;font-size:0.8rem;color:#aaa;margin-bottom:4px;">
-          <span>Prag liniște (Sensibilitate):</span>
-          <span id="vadThreshLbl" style="color:#00e676;font-weight:bold;">15%</span>
-        </div>
-        <input type="range" id="vadThreshRng" min="3" max="60" value="15" style="width:100%;margin-bottom:8px;">
-        <div style="height:8px;background:#121212;border-radius:4px;overflow:hidden;position:relative;margin-bottom:6px;">
-          <div id="vadLevelBar" style="height:100%;width:0%;background:#00e676;transition:width 0.1s;"></div>
-        </div>
-        <small id="vadStateTxt" style="color:#888;display:block;">Se așteaptă pornirea înregistrării...</small>
-      </div>
-    `;
-    firstCard.parentElement.insertBefore(silCard, firstCard);
-  }
 
-  let vadEnabled = localStorage.getItem('rec_vad_on') === '1';
-  let vadThresh = parseInt(localStorage.getItem('rec_vad_th') || '15', 10);
-
-  const chk = document.getElementById('vadEnableChk');
-  const box = document.getElementById('vadControls');
-  const rng = document.getElementById('vadThreshRng');
-  const lbl = document.getElementById('vadThreshLbl');
-  const bar = document.getElementById('vadLevelBar');
-  const txt = document.getElementById('vadStateTxt');
-
-  function syncVadToAndroid() {
-    if (window.AndroidRec && typeof window.AndroidRec.setVad === 'function') {
-      window.AndroidRec.setVad(vadEnabled, vadThresh);
+    const seekRng = document.getElementById('playerSeekRng');
+    if (seekRng) {
+        seekRng.oninput = () => { isSeeking = true; };
+        seekRng.onchange = () => {
+            if (window.AndroidRec && window.AndroidRec.seekTo) {
+                window.AndroidRec.seekTo(Math.round((parseInt(seekRng.value, 10) / 1000) * playerDurMs));
+            }
+            isSeeking = false;
+        };
     }
-  }
 
-  if (chk && box && rng && lbl) {
+    let vadEnabled = localStorage.getItem('rec_vad_on') === '1';
+    let vadThresh = parseInt(localStorage.getItem('rec_vad_th') || '15', 10);
+    let vadDelayMs = parseInt(localStorage.getItem('rec_vad_dl') || '2000', 10);
+    let hqAudio = localStorage.getItem('rec_hq_on') === '1';
+
+    const chk = document.getElementById('vadEnableChk');
+    const box = document.getElementById('vadControls');
+    const rng = document.getElementById('vadThreshRng');
+    const lbl = document.getElementById('vadThreshLbl');
+    const bar = document.getElementById('vadLevelBar');
+    const txt = document.getElementById('vadStateTxt');
+
+    function syncAllAudioCfg() {
+        if (window.AndroidRec && window.AndroidRec.setVad) window.AndroidRec.setVad(vadEnabled, vadThresh);
+        if (window.AndroidRec && window.AndroidRec.setExtraCfg) window.AndroidRec.setExtraCfg(vadDelayMs, hqAudio);
+    }
+
+    function refreshChips() {
+        document.querySelectorAll('#delayChips .chip-btn').forEach(b => b.classList.toggle('on', parseInt(b.dataset.ms, 10) === vadDelayMs));
+        document.querySelectorAll('#qualChips .chip-btn').forEach(b => b.classList.toggle('on', (b.dataset.hq === '1') === hqAudio));
+    }
+
+    document.querySelectorAll('#delayChips .chip-btn').forEach(b => {
+        b.onclick = () => {
+            vadDelayMs = parseInt(b.dataset.ms, 10);
+            try { localStorage.setItem('rec_vad_dl', String(vadDelayMs)); } catch(e) {}
+            refreshChips(); syncAllAudioCfg();
+        };
+    });
+
+    document.querySelectorAll('#qualChips .chip-btn').forEach(b => {
+        b.onclick = () => {
+            hqAudio = (b.dataset.hq === '1');
+            try { localStorage.setItem('rec_hq_on', hqAudio ? '1' : '0'); } catch(e) {}
+            refreshChips(); syncAllAudioCfg();
+        };
+    });
+
     chk.checked = vadEnabled;
     rng.value = vadThresh;
     lbl.textContent = vadThresh + '%';
     box.style.display = vadEnabled ? 'block' : 'none';
+    refreshChips();
 
     chk.onchange = () => {
-      vadEnabled = chk.checked;
-      box.style.display = vadEnabled ? 'block' : 'none';
-      try { localStorage.setItem('rec_vad_on', vadEnabled ? '1' : '0'); } catch(e) {}
-      syncVadToAndroid();
+        vadEnabled = chk.checked;
+        box.style.display = vadEnabled ? 'block' : 'none';
+        try { localStorage.setItem('rec_vad_on', vadEnabled ? '1' : '0'); } catch(e) {}
+        syncAllAudioCfg();
     };
-
     rng.oninput = () => {
-      vadThresh = parseInt(rng.value, 10);
-      lbl.textContent = vadThresh + '%';
-      try { localStorage.setItem('rec_vad_th', String(vadThresh)); } catch(e) {}
-      syncVadToAndroid();
+        vadThresh = parseInt(rng.value, 10);
+        lbl.textContent = vadThresh + '%';
+        try { localStorage.setItem('rec_vad_th', String(vadThresh)); } catch(e) {}
+        syncAllAudioCfg();
     };
-  }
 
-  syncVadToAndroid();
+    loadCfg(); syncLimitsToService(); syncAllAudioCfg(); refreshFiles();
 
-  setInterval(() => {
-    syncVadToAndroid();
-    if (!vadEnabled) return;
-    if (!isRec) {
-      if (bar) bar.style.width = '0%';
-      if (txt) txt.textContent = 'Se așteaptă pornirea înregistrării...';
-      return;
-    }
-    let pct = 0;
-    if (window.AndroidRec && typeof window.AndroidRec.getAmpPct === 'function') {
-      pct = window.AndroidRec.getAmpPct();
-    }
-    if (bar) {
-      bar.style.width = pct + '%';
-      bar.style.background = pct >= vadThresh ? '#00e676' : '#ffb74d';
-    }
-    if (txt) {
-      txt.textContent = isPaused
-        ? '⏸ Pauză automată (liniște) — aștept sunet...'
-        : '🟢 Nivel sunet: ' + pct + '% (Prag: ' + vadThresh + '%)';
-    }
-  }, 250);
-})();
+    setInterval(() => {
+        pollServiceState();
+        syncAllAudioCfg();
+
+        if (window.AndroidRec && window.AndroidRec.getPlayPos) {
+            const p = window.AndroidRec.getPlayPos().split('|');
+            const pBar = document.getElementById('playerBar');
+            if (p[0]) {
+                pBar.style.display = 'block';
+                document.getElementById('playerTrackName').textContent = p[0];
+                const cur = parseInt(p[2], 10) || 0;
+                playerDurMs = Math.max(1, parseInt(p[3], 10) || 1);
+                document.getElementById('playerTimeLbl').textContent = fmtMs(cur) + ' / ' + fmtMs(playerDurMs);
+                if (!isSeeking && seekRng) seekRng.value = Math.min(1000, Math.round((cur / playerDurMs) * 1000));
+            } else {
+                pBar.style.display = 'none';
+            }
+        }
+
+        if (!vadEnabled) return;
+        if (!isRec) {
+            bar.style.width = '0%';
+            txt.textContent = 'Se așteaptă pornirea înregistrării...';
+            return;
+        }
+        const pct = (window.AndroidRec && window.AndroidRec.getAmpPct) ? window.AndroidRec.getAmpPct() : 0;
+        bar.style.width = pct + '%';
+        bar.style.background = pct >= vadThresh ? '#00e676' : '#ffb74d';
+        txt.textContent = isPaused
+            ? '⏸ Pauză automată (liniște) — aștept sunet...'
+            : '🟢 Nivel sunet: ' + pct + '% (Prag: ' + vadThresh + '%)';
+    }, 300);
 </script>
 </body>
 </html>
