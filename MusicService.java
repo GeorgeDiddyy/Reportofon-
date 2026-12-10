@@ -296,41 +296,67 @@ public class MusicService extends Service {
             };
             timerHandler.postDelayed(timerRunnable, 1000);
 
-            vadRunnable = new Runnable() {
+                        vadRunnable = new Runnable() {
                 @Override public void run() {
                     if (isRecording && recorder != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                         try {
-                            int amp = recorder.getMaxAmplitude();
-                            currentAmpPct = Math.min(100, (amp * 100) / 16000);
-                            if (vadEnabled) {
-                                long now = System.currentTimeMillis();
-                                if (amp >= vadThreshold) {
-                                    silenceStartMs = now;
-                                    if (isPaused && autoPausedBySilence) {
-                                        recorder.resume();
-                                        startTimeMs = now;
-                                        isPaused = false;
-                                        autoPausedBySilence = false;
-                                        refreshNotif();
-                                    }
-                                } else {
-                                    if (!isPaused && (now - silenceStartMs) >= 2200) {
+                            long now = System.currentTimeMillis();
+                            if (!isPaused) {
+                                int amp = recorder.getMaxAmplitude();
+                                currentAmpPct = Math.min(100, (amp * 100) / 16000);
+                                if (vadEnabled) {
+                                    if (amp >= vadThreshold) {
+                                        silenceStartMs = now;
+                                    } else if ((now - silenceStartMs) >= 2200) {
                                         recorder.pause();
                                         accumulatedMs += (now - startTimeMs);
                                         isPaused = true;
                                         autoPausedBySilence = true;
                                         refreshNotif();
                                     }
+                                } else {
+                                    silenceStartMs = now;
                                 }
-                            } else {
-                                silenceStartMs = System.currentTimeMillis();
-                                if (isPaused && autoPausedBySilence) {
+                            } else if (autoPausedBySilence) {
+                                if (!vadEnabled) {
                                     recorder.resume();
-                                    startTimeMs = System.currentTimeMillis();
+                                    startTimeMs = now;
                                     isPaused = false;
                                     autoPausedBySilence = false;
                                     refreshNotif();
+                                } else {
+                                    // Cât timp MediaRecorder e în pauză, citim scurt 40ms din microfon cu AudioRecord
+                                    int sr = 8000;
+                                    int minBuf = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                                    if (minBuf > 0) {
+                                        AudioRecord ar = new AudioRecord(MediaRecorder.AudioSource.MIC, sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf);
+                                        if (ar.getState() == AudioRecord.STATE_INITIALIZED) {
+                                            short[] buf = new short[minBuf / 2];
+                                            ar.startRecording();
+                                            int read = ar.read(buf, 0, buf.length);
+                                            ar.stop();
+                                            ar.release();
+                                            int maxA = 0;
+                                            for (int i = 0; i < read; i++) {
+                                                int v = Math.abs(buf[i]);
+                                                if (v > maxA) maxA = v;
+                                            }
+                                            currentAmpPct = Math.min(100, (maxA * 100) / 16000);
+                                            if (maxA >= vadThreshold) {
+                                                recorder.resume();
+                                                startTimeMs = System.currentTimeMillis();
+                                                silenceStartMs = startTimeMs;
+                                                isPaused = false;
+                                                autoPausedBySilence = false;
+                                                refreshNotif();
+                                            }
+                                        } else {
+                                            ar.release();
+                                        }
+                                    }
                                 }
+                            } else {
+                                currentAmpPct = 0;
                             }
                         } catch (Exception ignored) {}
                     } else {
@@ -339,6 +365,7 @@ public class MusicService extends Service {
                     timerHandler.postDelayed(this, 250);
                 }
             };
+            
             timerHandler.postDelayed(vadRunnable, 250);
         }
 
