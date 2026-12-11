@@ -23,13 +23,14 @@ public class MusicService extends Service {
 
     public static boolean vadEnabled = false;
     public static int vadThreshold = 1500;
-        public static int vadDelayMs = 2200;
+    public static int vadDelayMs = 2200;
     public static boolean hqAudio = false;
-    
+
     public static int currentAmpPct = 0;
     private boolean autoPausedBySilence = false;
     private long silenceStartMs = 0;
 
+    private PowerManager.WakeLock wakeLock;
     private MediaRecorder recorder;
     private MediaSession mediaSession;
     private AudioTrack silentTrack;
@@ -40,7 +41,7 @@ public class MusicService extends Service {
     private Runnable vadRunnable;
     private long lastVolToggleMs = 0;
 
-    private static final String CHANNEL_ID = "music_bg_service_v6";
+    private static final String CHANNEL_ID = "music_bg_service_v7";
     public static final String ACT_PLAY_PAUSE = "com.audio.reportofon.SVC_PLAY_PAUSE";
     public static final String ACT_STOP = "com.audio.reportofon.SVC_STOP";
     public static final String ACT_START = "com.audio.reportofon.SVC_START";
@@ -48,14 +49,25 @@ public class MusicService extends Service {
     public static final String ACT_DISABLE = "com.audio.reportofon.SVC_DISABLE";
     private static final int NOTIF_ID = 5050;
     private BroadcastReceiver cmdReceiver;
-
-    private void vibratePattern(int count) {
+       private void vibratePattern(int count) {
         try {
-            Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            Vibrator v = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager vm = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) v = vm.getDefaultVibrator();
+            }
+            if (v == null) v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
             if (v == null || !v.hasVibrator()) return;
-            long[] p = (count == 1) ? new long[]{0, 250} : new long[]{0, 180, 120, 180};
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) v.vibrate(VibrationEffect.createWaveform(p, -1));
-            else v.vibrate(p, -1);
+
+            long[] p = (count == 1) ? new long[]{0, 260} : new long[]{0, 180, 130, 200};
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                v.vibrate(VibrationEffect.createWaveform(p, -1),
+                    new VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_ALARM).build());
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                v.vibrate(VibrationEffect.createWaveform(p, -1));
+            } else {
+                v.vibrate(p, -1);
+            }
         } catch (Exception ignored) {}
     }
 
@@ -103,8 +115,9 @@ public class MusicService extends Service {
                 .build());
             mediaSession.setPlaybackState(new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_STOP)
-                .setState(PlaybackState.STATE_PLAYING, elapsedMs, activePlay ? 1.0f : 0.0f)
+                .setState(PlaybackState.STATE_PLAYING, elapsedMs, 1.0f)
                 .build());
+            if (!mediaSession.isActive()) mediaSession.setActive(true);
         }
 
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
@@ -136,8 +149,7 @@ public class MusicService extends Service {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) nm.notify(NOTIF_ID, buildPlayerNotification());
     }
-
-    public void doStart() {
+        public void doStart() {
         if (isRecording) return;
         serviceActive = true;
         try {
@@ -146,7 +158,7 @@ public class MusicService extends Service {
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
             recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-                        recorder.setAudioEncodingBitRate(hqAudio ? 192000 : 96000);
+            recorder.setAudioEncodingBitRate(hqAudio ? 192000 : 96000);
             recorder.setAudioSamplingRate(hqAudio ? 48000 : 44100);
 
             recorder.setOutputFile(new File(getRecFolder(), currentFileName).getAbsolutePath());
@@ -204,9 +216,16 @@ public class MusicService extends Service {
             if (isRecording) doPlayPause();
         }
     }
-        @Override
+
+    @Override
     public void onCreate() {
         super.onCreate();
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (pm != null) {
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MusicReportofon::RecLock");
+            wakeLock.acquire();
+        }
+
         cmdReceiver = new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
                 String a = i.getAction();
@@ -246,8 +265,7 @@ public class MusicService extends Service {
         });
         mediaSession.setActive(true);
     }
-
-    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String a = (intent != null) ? intent.getAction() : null;
         if (ACT_DISABLE.equals(a)) {
             serviceActive = false;
@@ -295,13 +313,15 @@ public class MusicService extends Service {
                         long sec = (accumulatedMs + (System.currentTimeMillis() - startTimeMs)) / 1000;
                         if (limitMinutes > 0 && sec >= limitMinutes * 60L) doStop(autoSplit);
                         else refreshNotif();
+                    } else if (serviceActive) {
+                        refreshNotif();
                     }
                     timerHandler.postDelayed(this, 1000);
                 }
             };
             timerHandler.postDelayed(timerRunnable, 1000);
 
-                        vadRunnable = new Runnable() {
+            vadRunnable = new Runnable() {
                 @Override public void run() {
                     if (isRecording && recorder != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                         try {
@@ -330,7 +350,6 @@ public class MusicService extends Service {
                                     autoPausedBySilence = false;
                                     refreshNotif();
                                 } else {
-                                    // Cât timp MediaRecorder e în pauză, citim scurt 40ms din microfon cu AudioRecord
                                     int sr = 8000;
                                     int minBuf = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
                                     if (minBuf > 0) {
@@ -370,7 +389,6 @@ public class MusicService extends Service {
                     timerHandler.postDelayed(this, 250);
                 }
             };
-            
             timerHandler.postDelayed(vadRunnable, 250);
         }
 
@@ -398,6 +416,7 @@ public class MusicService extends Service {
         keepAudioRunning = false;
         timerHandler.removeCallbacks(timerRunnable);
         timerHandler.removeCallbacks(vadRunnable);
+        if (wakeLock != null && wakeLock.isHeld()) { try { wakeLock.release(); } catch (Exception ignored) {} }
         try { if (cmdReceiver != null) unregisterReceiver(cmdReceiver); } catch (Exception ignored) {}
         if (mediaSession != null) { mediaSession.setActive(false); mediaSession.release(); }
         if (isRecording && recorder != null) { try { recorder.stop(); recorder.release(); } catch (Exception ignored) {} }
